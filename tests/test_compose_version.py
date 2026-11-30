@@ -33,7 +33,7 @@ class TestComposeVersion(unittest.TestCase):
     def test_li_ci_pins_are_40_char_hex(self) -> None:
         import subprocess
 
-        for dep in ("lic", "lidb", "lis"):
+        for dep in ("li-container", "lidb", "lis"):
             sha = subprocess.check_output(
                 ["python3", "scripts/resolve-li-ci-pin.py", dep],
                 cwd=ROOT,
