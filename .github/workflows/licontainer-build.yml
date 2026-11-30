@@ -6,11 +6,17 @@ on:
     paths:
       - "licontainer/**"
       - ".github/workflows/licontainer-build.yml"
+      - "docs/li-dependency-pins.md"
+      - "scripts/resolve-li-ci-pin.py"
+      - "tests/test_li_ci_pins.py"
   pull_request:
     branches: [main]
     paths:
       - "licontainer/**"
       - ".github/workflows/licontainer-build.yml"
+      - "docs/li-dependency-pins.md"
+      - "scripts/resolve-li-ci-pin.py"
+      - "tests/test_li_ci_pins.py"
 
 jobs:
   li-build:
@@ -22,6 +28,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: li-langverse/lic
+          # Pin: docs/li-dependency-pins.md (lic CI row — licontainer build)
+          ref: d5903e4022ec0011164a7d92e1dd4b58db281da6
           path: lic
         continue-on-error: true
 
