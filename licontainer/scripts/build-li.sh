@@ -13,16 +13,30 @@ fi
 if [[ -z "$LIC" ]] && command -v lic >/dev/null 2>&1; then
   LIC="$(command -v lic)"
 fi
+LI_CONTAINER_ROOT="${LI_CONTAINER_ROOT:-}"
+if [[ -n "$LI_CONTAINER_ROOT" ]]; then
+  native_c="$LI_CONTAINER_ROOT/native/li_rt_container.c"
+  if [[ ! -f "$native_c" ]]; then
+    echo "error: missing pinned li-container native runtime: $native_c" >&2
+    exit 1
+  fi
+  echo "li-container native (pinned): $native_c"
+fi
 if [[ -z "$LIC" || ! -x "$LIC" ]]; then
   echo "error: set LIC_ROOT or put lic on PATH (use lic/scripts/resolve-lic.sh)" >&2
   exit 1
 fi
 members=(li-container li-container-run li-containerd li-container-cli li-container-img li-container-cri)
 for m in "${members[@]}"; do
-  smoke="$ROOT/packages/$m/li-tests/smoke/builds.li"
-  integration="$ROOT/packages/$m/li-tests/integration"
-  main="$ROOT/packages/$m/src/main.li"
-  lib="$ROOT/packages/$m/src/lib.li"
+  if [[ "$m" == "li-container" && -n "$LI_CONTAINER_ROOT" ]]; then
+    pkg_root="$LI_CONTAINER_ROOT"
+  else
+    pkg_root="$ROOT/packages/$m"
+  fi
+  smoke="$pkg_root/li-tests/smoke/builds.li"
+  integration="$pkg_root/li-tests/integration"
+  main="$pkg_root/src/main.li"
+  lib="$pkg_root/src/lib.li"
   if [[ -f "$smoke" ]]; then
     echo "build: $m (smoke)"
     "$LIC" build --allow-open-vc --no-lean-verify "$smoke" -o /dev/null
