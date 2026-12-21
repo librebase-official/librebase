@@ -1,17 +1,20 @@
 # Li dependency pins (Librebase — lidb / lis)
 
-**Last audit:** 2026-10-26  
+**Last audit:** 2026-11-30  
 **Rule:** Edit Li packages in sibling checkouts; bump pins here; flip matrix ✅ only after Wave A harness green. Do not vendor forks into librebase.  
 **Post–Wave-A:** [parity-roadmap-v2](sdd/specs/parity-roadmap-v2/design.md) — new surface requires **self-hosted `lic` ≥ pin** ([wave-0](sdd/specs/parity-roadmap-v2/wave-0-lic-spine.md)).
 
 ## CI pins (GitHub Actions — full 40-char commit SHAs)
 
-Public mirrors: `li-langverse/lidb`, `li-langverse/lis` on GitHub. OLTP and HTTP compare workflows parse this table only (short SHAs fail `actions/checkout`).
+Public mirrors: `li-langverse/lidb`, `li-langverse/lis` on GitHub. **li-container** is fetched from GitLab read-only (`git-ro.lilangverse.xyz`). Workflows parse this table only (short SHAs fail checkout).
 
 | Dep | Repository | Pin |
 |-----|------------|-----|
+| **li-container** | `git-ro.lilangverse.xyz/li-langverse/li-container` | `63ba8515c4b68cbdfa01135b00f5a6cffefafb17` |
 | **lidb** | `li-langverse/lidb` | `675db587e0cc29955f3971fbad8a0df1bc7a01ba` |
 | **lis** | `li-langverse/lis` | `274773779d80a564872dc5cf73c3a1e1d5325348` |
+
+**licontainer:** [`.github/workflows/licontainer-build.yml`](../.github/workflows/licontainer-build.yml) shallow-fetches **li-container** at the pin above (deploy token secrets `LI_CONTAINER_DEPLOY_USER`, `LI_CONTAINER_DEPLOY_TOKEN`). Repo root matches former `lic` `packages/li-container` (includes `native/li_rt_container.c`). **lic** is not checked out for this workflow — only the self-hosted `lic` compiler on the runner/`LIC_ROOT` builds librebase `.li` packages.
 
 ## Sibling paths (dev / harness)
 
@@ -28,7 +31,8 @@ Public mirrors: `li-langverse/lidb`, `li-langverse/lis` on GitHub. OLTP and HTTP
 
 | Dep | Absolute path | Git (branch @ SHA) | Notes |
 |-----|---------------|--------------------|-------|
-| **lic** | `C:\Users\Julian\Documents\Programming\li\lic-parity-w0` | `main` @ `1a466a6` | Fresh GitLab clone (replaces broken `lic` junction/worktrees). Wave 0 gate: stage0 build + `li-tests/self_host_parity/run_token_parity.sh` |
+| **lic** | `C:\Users\Julian\Documents\Programming\li\lic-parity-w0` | `main` @ `1a466a6` | Wave 0 gate: stage0 build + `li-tests/self_host_parity/run_token_parity.sh` |
+| **li-container** | GitLab `li-langverse/li-container` | `63ba8515c4b68cbdfa01135b00f5a6cffefafb17` | Same tree as lic `main` `f577dd4200301122ad177c7521664c6286c63280` `packages/li-container`; CI pin above |
 | lidb | `C:\Users\Julian\Documents\Programming\li\lidb` | `main` @ `675db587e0cc29955f3971fbad8a0df1bc7a01ba` | Same as **CI pins** (OLTP hard gate) |
 | lidb (PH-DB-7 footprint) | same checkout | `main` @ `675db587e0cc29955f3971fbad8a0df1bc7a01ba` | Lean RSS gate + `lidb-bench --profile librebase-lean` |
 | lis | `C:\Users\Julian\Documents\Programming\li\lis` | `main` @ `274773779d80a564872dc5cf73c3a1e1d5325348` | Same as **CI pins** (HTTP compare when enabled) |

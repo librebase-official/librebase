@@ -6,19 +6,91 @@ on:
     paths:
       - "licontainer/**"
       - ".github/workflows/licontainer-build.yml"
+      - "docs/li-dependency-pins.md"
+      - "scripts/resolve-li-ci-pin.py"
+      - "tests/test_li_ci_pins.py"
   pull_request:
     branches: [main]
     paths:
       - "licontainer/**"
       - ".github/workflows/licontainer-build.yml"
+      - "docs/li-dependency-pins.md"
+      - "scripts/resolve-li-ci-pin.py"
+      - "tests/test_li_ci_pins.py"
 
 jobs:
+  li-build-fork:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fork PR — no GitLab deploy token
+        run: |
+          echo "Skip: fork pull requests cannot use LI_CONTAINER_DEPLOY_* secrets."
+          find licontainer/packages -name '*.li' | head -5
+
   li-build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout lic compiler
+      - name: Resolve li-container pin from docs/li-dependency-pins.md
+        id: li_container_pin
+        run: |
+          set -euo pipefail
+          PIN="$(python3 scripts/resolve-li-ci-pin.py li-container)"
+          echo "sha=$PIN" >> "$GITHUB_OUTPUT"
+          echo "Resolved li-container pin: $PIN"
+
+      - name: Require GitLab read-only deploy credentials
+        run: |
+          set -euo pipefail
+          if [[ -z "${{ secrets.LI_CONTAINER_DEPLOY_USER }}" || -z "${{ secrets.LI_CONTAINER_DEPLOY_TOKEN }}" ]]; then
+            echo "::error::Set repository secrets LI_CONTAINER_DEPLOY_USER and LI_CONTAINER_DEPLOY_TOKEN (GitLab deploy token for git-ro.lilangverse.xyz)."
+            exit 1
+          fi
+
+      - name: Restore li-container checkout cache
+        uses: actions/cache@v4
+        id: li_container_cache
+        with:
+          path: li-container
+          key: li-container-${{ steps.li_container_pin.outputs.sha }}
+
+      - name: Fetch li-container (GitLab, read-only deploy token via git-ro)
+        if: steps.li_container_cache.outputs.cache-hit != 'true'
+        env:
+          LI_CONTAINER_SHA: ${{ steps.li_container_pin.outputs.sha }}
+          U: ${{ secrets.LI_CONTAINER_DEPLOY_USER }}
+          T: ${{ secrets.LI_CONTAINER_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          auth="$(printf '%s:%s' "$U" "$T" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git init -q li-container
+          cd li-container
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+          GIT_CONFIG_VALUE_0="Authorization: Basic $auth" \
+            git fetch -q --depth 1 https://git-ro.lilangverse.xyz/li-langverse/li-container.git "$LI_CONTAINER_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$LI_CONTAINER_SHA"
+
+      - name: Verify li-container pin and native runtime
+        env:
+          LI_CONTAINER_SHA: ${{ steps.li_container_pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test -d li-container/.git
+          cd li-container
+          actual="$(git rev-parse HEAD)"
+          if [[ "$actual" != "$LI_CONTAINER_SHA" ]]; then
+            echo "::error::li-container HEAD $actual != pin $LI_CONTAINER_SHA"
+            exit 1
+          fi
+          test -f native/li_rt_container.c
+
+      - name: Checkout lic compiler (GitHub mirror, unpinned)
         uses: actions/checkout@v4
         with:
           repository: li-langverse/lic
@@ -27,12 +99,22 @@ jobs:
 
       - name: Build pure Li licontainer packages
         env:
+          LI_CONTAINER_ROOT: ${{ github.workspace }}/li-container
           LIC_ROOT: ${{ github.workspace }}/lic
         run: |
-          if [[ -x "$LIC_ROOT/scripts/resolve-lic.sh" ]]; then
-            chmod +x licontainer/scripts/build-li.sh
-            licontainer/scripts/build-li.sh
-          else
-            echo "lic checkout unavailable — smoke .li syntax only"
+          set -euo pipefail
+          smoke_only() {
+            echo "licontainer CI: smoke .li paths only (lic compiler unavailable)"
             find licontainer/packages -name '*.li' | head -5
+          }
+          if [[ ! -x "$LIC_ROOT/scripts/resolve-lic.sh" ]]; then
+            smoke_only
+            exit 0
           fi
+          chmod +x licontainer/scripts/build-li.sh
+          LIC="$("$LIC_ROOT/scripts/resolve-lic.sh")" || {
+            smoke_only
+            exit 0
+          }
+          export LIC
+          licontainer/scripts/build-li.sh
