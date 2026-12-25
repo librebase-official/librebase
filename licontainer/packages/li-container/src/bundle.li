@@ -9,7 +9,7 @@ def bundle_config_cap() -> int
 
 def bundle_read_config(bundle_path: var ptr, buf: var ptr, cap: int) raises IO -> int
   requires 0 < cap
-  ensures true
+  ensures (n < 0 implies result == 1) and (n >= 0 implies result == 0)
   decreases 0
 =
   var n: int = container_bundle_read_config_i(bundle_path, buf, cap)
@@ -17,41 +17,41 @@ def bundle_read_config(bundle_path: var ptr, buf: var ptr, cap: int) raises IO -
     return 1
   return 0
 
-def bundle_validate_rootfs(bundle_path: var ptr, config_json: var ptr) -> int
+def bundle_validate_rootfs(bundle_path: var ptr, config_json: var ptr) raises IO -> int
   requires true
-  ensures true
+  ensures (container_bundle_rootfs_exists_i(bundle_path, config_json) != 1 implies result == 1) and (container_bundle_rootfs_exists_i(bundle_path, config_json) == 1 implies result == 0)
   decreases 0
 =
   if container_bundle_rootfs_exists_i(bundle_path, config_json) != 1:
     return 1
   return 0
 
-def bundle_oci_version(config_json: var ptr, out: var ptr, cap: int) -> int
+def bundle_oci_version(config_json: var ptr, out: var ptr, cap: int) raises IO -> int
   requires 0 < cap
-  ensures true
+  ensures (container_json_field_str_i(config_json, "ociVersion", out, cap) == 0 implies result == 0) and (container_json_field_str_i(config_json, "ociVersion", out, cap) != 0 implies result == 1)
   decreases 0
 =
   if container_json_field_str_i(config_json, "ociVersion", out, cap) == 0:
     return 0
   return 1
 
-def bundle_process_uid(config_json: var ptr) -> int
+def bundle_process_uid(config_json: var ptr) raises IO -> int
   requires true
-  ensures true
+  ensures result == container_json_process_uid_i(config_json)
   decreases 0
 =
   return container_json_process_uid_i(config_json)
 
-def bundle_process_gid(config_json: var ptr) -> int
+def bundle_process_gid(config_json: var ptr) raises IO -> int
   requires true
-  ensures true
+  ensures result == container_json_process_gid_i(config_json)
   decreases 0
 =
   return container_json_process_gid_i(config_json)
 
 def bundle_apply_cgroup_limits(cgroup_path: var ptr, config_json: var ptr) raises IO -> int
   requires true
-  ensures true
+  ensures result == container_cgroup_apply_limits_i(cgroup_path, config_json)
   decreases 0
 =
   return container_cgroup_apply_limits_i(cgroup_path, config_json)

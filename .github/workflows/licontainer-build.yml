@@ -5,12 +5,26 @@ on:
     branches: [main]
     paths:
       - "licontainer/**"
+      - "src/lib.li"
       - ".github/workflows/licontainer-build.yml"
+      - "docs/li-dependency-pins.md"
+      - "scripts/resolve-li-ci-pin.py"
+      - "tests/test_li_ci_pins.py"
   pull_request:
     branches: [main]
     paths:
       - "licontainer/**"
+      - "src/lib.li"
       - ".github/workflows/licontainer-build.yml"
+      - "docs/li-dependency-pins.md"
+      - "scripts/resolve-li-ci-pin.py"
+      - "tests/test_li_ci_pins.py"
+
+env:
+  LIC_VERSION: "0.4.0"
+  LIC_TARBALL: "lic-0.4.0-linux-amd64.tar.gz"
+  LIC_SHA256: "a3f9f429ca174909c139468bade81c2f92e673c0011ccc6e908f09a46c65b1cf"
+  LIC_RELEASE_BASE: "https://gitlab.lilangverse.xyz/li-langverse/lic/-/releases/v0.4.0/downloads"
 
 jobs:
   li-build:
@@ -18,21 +32,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checkout lic compiler
-        uses: actions/checkout@v4
-        with:
-          repository: li-langverse/lic
-          path: lic
-        continue-on-error: true
+      - name: Install libz3 (lic runtime dependency)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libz3-4
 
-      - name: Build pure Li licontainer packages
-        env:
-          LIC_ROOT: ${{ github.workspace }}/lic
+      - name: Download and verify lic v0.4.0
         run: |
-          if [[ -x "$LIC_ROOT/scripts/resolve-lic.sh" ]]; then
-            chmod +x licontainer/scripts/build-li.sh
-            licontainer/scripts/build-li.sh
-          else
-            echo "lic checkout unavailable — smoke .li syntax only"
-            find licontainer/packages -name '*.li' | head -5
-          fi
+          set -euo pipefail
+          curl -fsSL -o "$LIC_TARBALL" "$LIC_RELEASE_BASE/$LIC_TARBALL"
+          curl -fsSL -o "$LIC_TARBALL.sha256" "$LIC_RELEASE_BASE/$LIC_TARBALL.sha256"
+          echo "${LIC_SHA256}  ${LIC_TARBALL}" | sha256sum -c -
+          mkdir -p "$RUNNER_TOOL_CACHE/lic/${LIC_VERSION}"
+          tar xzf "$LIC_TARBALL" -C "$RUNNER_TOOL_CACHE/lic/${LIC_VERSION}"
+          echo "$RUNNER_TOOL_CACHE/lic/${LIC_VERSION}/lic-${LIC_VERSION}-linux-amd64/bin" >> "$GITHUB_PATH"
+
+      - name: Verify lic pin from docs
+        run: |
+          set -euo pipefail
+          VER="$(python3 scripts/resolve-li-ci-pin.py lic)"
+          test "$VER" = "$LIC_VERSION"
+
+      - name: Li check + build licontainer packages
+        env:
+          LIC_ROOT: ${{ runner.tool_cache }}/lic/${{ env.LIC_VERSION }}/lic-${{ env.LIC_VERSION }}-linux-amd64
+          LIC: ${{ runner.tool_cache }}/lic/${{ env.LIC_VERSION }}/lic-${{ env.LIC_VERSION }}-linux-amd64/bin/lic
+        run: |
+          set -euo pipefail
+          test -x "$LIC"
+          lic --version || true
+          chmod +x licontainer/scripts/check-li.sh licontainer/scripts/build-li.sh
+          licontainer/scripts/build-li.sh
+
+      - name: Python unit tests (pin table)
+        run: python3 -m unittest tests.test_li_ci_pins -v

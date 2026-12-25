@@ -24,16 +24,16 @@ def container_version_patch() -> int
 =
   return 0
 
-def container_version_tag() -> int
+def container_version_tag() raises IO -> int
   requires true
-  ensures result == 1
+  ensures result == container_runtime_tag_i()
   decreases 0
 =
   return container_runtime_tag_i()
 
-def container_linux_available() -> int
+def container_linux_available() raises IO -> int
   requires true
-  ensures true
+  ensures result == container_is_linux_i()
   decreases 0
 =
   return container_is_linux_i()
