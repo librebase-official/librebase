@@ -1,6 +1,22 @@
 # Librebase — Agent Handoff
 
-Last updated: 2026-08-15 (Stripe billing backend + waitlist fix).
+Last updated: 2026-12-25 (lic v0.4.0 pin, Apache-2.0 license, connector framework and adapters).
+
+
+## 2026-12-25
+
+Shipped on `main`:
+
+- [#110](https://github.com/librebase-official/librebase/pull/110) (`04549645`): pinned `lic` `v0.4.0` (`8299b11753ea`) with SHA-256 verified CI, and renewed all 19 `.li` contracts.
+- [#119](https://github.com/librebase-official/librebase/pull/119) (`81ae7a9b`): `version-bump.yml` now creates `vX.Y.Z` tags, `docs/self-hosting.md` documents upgrades (#89), and npm/PyPI MCP package metadata was prepared (#91, #92).
+- [#120](https://github.com/librebase-official/librebase/pull/120) (`5d357f91`): Apache-2.0 root `LICENSE`, wired into `mcp/pyproject.toml` and `packages/mcp/package.json`.
+- [#121](https://github.com/librebase-official/librebase/pull/121) (`31a68c52`): shared connector framework with KMS-sealed org credentials, org-admin connect, test and disconnect endpoints, an approval gate, an audit log, and dynamic MCP tool exposure.
+- [#122](https://github.com/librebase-official/librebase/pull/122) (`e00963b3`): six connector adapters with mocked HTTP tests and dynamic MCP tools. DATEV (#69), Microsoft 365 (#70), Assfinet (#71), Personio (#72), GxP eQMS/DMS (#73), TMS/WMS intake (#74).
+
+Open:
+
+- Tags `npm-v0.1.51` and `mcp-py-v0.1.51` point at `7e5a2cbd`. The npm publish run and the PyPI publish run both failed because trusted publishing is not configured on npm or PyPI. Neither package is published.
+- #93 is an upstream `lidb` bug (`<>` ignored in `WHERE`, `COUNT(*)` skips `WHERE`, `GROUP BY` not implemented). It is not fixed in this repo.
 
 ## What this covers
 
