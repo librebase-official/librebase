@@ -1,16 +1,21 @@
-"""Tests for dual-backend (SQLite + Postgres) support in LiorgDb.
+"""Tests for multi-backend (SQLite + Postgres + lidb) support in LiorgDb.
 
 Validates that:
-  - The _psql() placeholder converter turns SQLite ? into Postgres %s.
+  - The _psql() / _lidb() placeholder converters are correct.
   - Migration SQL files contain only Postgres-compatible DDL (no SQLite-isms).
-  - LiorgDb.__init__ accepts either path or dsn.
+  - LiorgDb.__init__ accepts path, dsn, or LIBREBASE_LIDB_URL-style HTTP URL.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
+import sys
+import threading
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -52,6 +57,12 @@ def _has_psycopg2():
 LiorgDb = load_server().LiorgDb
 
 
+class TestLidbPlaceholderConversion:
+    def test_converts_placeholders(self):
+        sql = "SELECT * FROM users WHERE id = ? AND email = ?"
+        assert LiorgDb._lidb(sql) == "SELECT * FROM users WHERE id = $1 AND email = $2"
+
+
 class TestPsqlPlaceholderConversion:
     def test_converts_placeholders(self):
         sql = "SELECT * FROM users WHERE id = ? AND email = ?"
@@ -82,10 +93,69 @@ class TestMigrationSqlPostgresCompatibility:
             assert "AUTOINCREMENT" not in text, f"{mig.name}: uses AUTOINCREMENT"
 
 
+class _LidbMockHandler(BaseHTTPRequestHandler):
+    calls: list[tuple[str, list]] = []
+
+    def log_message(self, *_args) -> None:
+        return
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length) if length else b"{}")
+        sql = body.get("sql", "")
+        params = body.get("params") or []
+        type(self).calls.append((sql, params))
+        if sql.strip().upper().startswith("SELECT"):
+            if "schema_migrations" in sql and "WHERE version" in sql:
+                self._json(200, {"ok": True, "rows": []})
+                return
+            if "SELECT 1 AS val" in sql:
+                self._json(200, {"ok": True, "rows": [{"val": 1}]})
+                return
+            if "FROM organizations" in sql:
+                oid = params[0] if params else ""
+                self._json(200, {"ok": True, "rows": [{"id": oid, "plan": "suspended"}]})
+                return
+        self._json(200, {"ok": True, "rows": []})
+
+    def _json(self, status: int, payload: dict) -> None:
+        raw = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
 class TestLiorgDbInit:
     def test_requires_path_or_dsn(self):
         with pytest.raises((AssertionError, TypeError)):
             LiorgDb()
+
+    def test_lidb_http_url(self):
+        _LidbMockHandler.calls = []
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _LidbMockHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            db = LiorgDb(lidb_url=f"http://127.0.0.1:{port}")
+            assert db._backend == "lidb"
+            row = db.fetchone("SELECT 1 AS val")
+            assert row is not None
+            assert row["val"] == 1
+            db.close()
+            assert any("CREATE TABLE" in c[0] for c in _LidbMockHandler.calls)
+        finally:
+            server.shutdown()
+
+    def test_lidb_url_routes_over_sqlite(self, tmp_path):
+        with mock.patch.object(LiorgDb, "_lidb_embed_open"), mock.patch.object(
+            LiorgDb, "_lidb_exec", return_value={"ok": True, "rows": []}
+        ):
+            db = LiorgDb(lidb_url="file:///tmp/admin-lidb-test")
+            assert db._backend == "lidb"
+            db.close()
 
     def test_path_works(self, tmp_path):
         db = LiorgDb(Path(tmp_path) / "test.db")
@@ -98,8 +168,16 @@ class TestLiorgDbInit:
         assert spec and spec.loader
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        with mock.patch("psycopg2.connect") as mock_connect:
-            mock_conn = mock_connect.return_value
+        fake_pg = mock.MagicMock()
+        fake_pg.connect.return_value = mock.MagicMock()
+        fake_extras = mock.MagicMock()
+        fake_extras.RealDictCursor = object
+        fake_pg.extras = fake_extras
+        with mock.patch.dict(
+            sys.modules,
+            {"psycopg2": fake_pg, "psycopg2.extras": fake_extras},
+        ):
+            mock_conn = fake_pg.connect.return_value
             db = mod.LiorgDb(dsn="postgresql://user:pass@localhost/db")
             assert db._backend == "postgres"
             assert db.conn is mock_conn

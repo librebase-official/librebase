@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Deploy staging environment for Librebase.
 
-Deploys a full staging stack (Postgres DB + KMS + admin-api + studio) on the
-VPS alongside production, on separate ports with isolated data.
+Deploys a full staging stack (lidb + KMS + admin-api + studio) on the VPS
+alongside production, on separate ports with isolated data.
 
 Usage:
     python3 deploy/deploy-staging.py [--rebuild]
 
 Set STAGING_SSH_KEY / STAGING_SSH_USER / STAGING_SSH_HOST env vars, or it
 defaults to the librebase-vps SSH alias.
+
+The VPS must have ``/opt/librebase-admin-staging/.env.staging`` (see
+deploy/compose/.env.staging.example) with secrets — nothing sensitive is
+embedded in this script.
 """
 from __future__ import annotations
 
@@ -20,23 +24,30 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 VPS = os.environ.get("STAGING_SSH_HOST", "librebase-vps")
 ADMIN = "/opt/librebase-admin-staging"
 STUDIO = "/opt/librebase-staging"
+LIDB_BUILD = "/opt/librebase-staging-lidb-build"
 
 STAGING_COMPOSE = """
 version: "3.9"
 
 services:
-  staging-db:
-    image: docker.io/postgres:16-alpine
-    container_name: supabase-staging-db
+  staging-lidb:
+    build:
+      context: /opt/librebase-staging-lidb-build
+      dockerfile: deploy/docker/lidb-runtime/Dockerfile.prod
+    container_name: librebase-staging-lidb
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:54332:5432"
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: s3cr3t_staging_db
-      POSTGRES_DB: postgres
+      APP_NAME: admin-meta
+      LI_DATA_DIR: /data
+      LIDB_RUNTIME_MODE: production
+      LIBREBASE_API_PORT: "54320"
     volumes:
-      - librebase-staging-db-data:/var/lib/postgresql/data
+      - librebase-staging-lidb-data:/data
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:54320/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks:
       - librebase-net
 
@@ -46,11 +57,12 @@ services:
       dockerfile: kms/Dockerfile
     container_name: librebase-staging-kms
     restart: unless-stopped
+    env_file:
+      - .env.staging
     environment:
       LIBREBASE_KMS_BIND: 0.0.0.0
       LIBREBASE_KMS_PORT: 54340
       LIBREBASE_KMS_DB_PATH: /data/kms.db
-      LIBREBASE_KMS_SERVICE_ROLE: st4g1ng_KMS_s3cr3t_d0_n0t_us3_1n_pr0d
     volumes:
       - librebase-staging-kms-data:/data
     networks:
@@ -64,21 +76,21 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:54331:54330"
+    env_file:
+      - .env.staging
     environment:
       LIBREBASE_ADMIN_BIND: 0.0.0.0
       LIBREBASE_ADMIN_PORT: 54330
-      LIBREBASE_DB_DSN: postgresql://postgres:s3cr3t_staging_db@staging-db:5432/postgres
-      LIBREBASE_ADMIN_JWT_SECRET: st4g1ng_JWT_s3cr3t_d0_n0t_us3_1n_pr0d
+      LIBREBASE_LIDB_URL: http://staging-lidb:54320
       LIBREBASE_CONSOLE_URL: https://app-stage.librebase.xyz
       LIBREBASE_KMS_URL: http://staging-kms:54340
-      LIBREBASE_KMS_SERVICE_ROLE: st4g1ng_KMS_s3cr3t_d0_n0t_us3_1n_pr0d
       LIBREBASE_HETZNER_SSH_KEY_ID: ""
       LIBREBASE_HETZNER_IMAGE_ID: ""
       LIBREBASE_HETZNER_SERVER_TYPE: cx23
-    env_file:
-      - .env.hetzner
     depends_on:
-      staging-db:
+      staging-lidb:
+        condition: service_healthy
+      staging-kms:
         condition: service_started
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:54330/health"]
@@ -98,12 +110,12 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:3007:3005"
+    env_file:
+      - .env.staging
     environment:
       NODE_ENV: production
       PORT: 3005
       LIBREBASE_ADMIN_URL: http://staging-admin:54330
-      LIBREBASE_SUPABASE_URL: https://supabase.majico.xyz
-      LIBREBASE_SUPABASE_SERVICE_ROLE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIiwiaXNzIjoic3VwYWJhc2UiLCJpYXQiOjE3ODQzMTY3NywiZXhwIjoyMjk5NjcwNzcifQ.AS78o7C3KFtmRzggbQssCMVBsD5qW77E3_Y2hZRZr2M
     depends_on:
       staging-admin:
         condition: service_healthy
@@ -116,16 +128,29 @@ networks:
     external: true
 
 volumes:
-  librebase-staging-db-data:
+  librebase-staging-lidb-data:
   librebase-staging-kms-data:
 """
 
 
+def local(cmd: list[str]) -> str:
+    import subprocess
+
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=REPO_ROOT)
+    if r.returncode != 0:
+        sys.stderr.write(r.stderr)
+        raise SystemExit(f"Local command failed: {' '.join(cmd)}")
+    return r.stdout.strip()
+
+
 def run(ssh: str, cmd: str) -> str:
     import subprocess
+
     r = subprocess.run(
         ["ssh", "-o", "ConnectTimeout=10", ssh, cmd],
-        capture_output=True, text=True, timeout=600,
+        capture_output=True,
+        text=True,
+        timeout=600,
     )
     if r.returncode != 0:
         sys.stderr.write(r.stderr)
@@ -137,20 +162,49 @@ def main():
     rebuild = "--rebuild" in sys.argv
     print("=== Sync staging admin-api source ===")
     run(VPS, f"mkdir -p {ADMIN}")
-    os.system(f"rsync -az --delete --exclude='__pycache__' --exclude='._*'"
-              f" {REPO_ROOT}/admin-api/ {VPS}:{ADMIN}/")
-    os.system(f"rsync -az --exclude='__pycache__' --exclude='._*'"
-              f" {REPO_ROOT}/kms/ {VPS}:{ADMIN}/kms/")
-    os.system(f"rsync -az --exclude='__pycache__' --exclude='._*'"
-              f" {REPO_ROOT}/host-agent/ {VPS}:{ADMIN}/host-agent/")
+    os.system(
+        f"rsync -az --delete --exclude='__pycache__' --exclude='._*'"
+        f" {REPO_ROOT}/admin-api/ {VPS}:{ADMIN}/"
+    )
+    os.system(
+        f"rsync -az --exclude='__pycache__' --exclude='._*'"
+        f" {REPO_ROOT}/kms/ {VPS}:{ADMIN}/kms/"
+    )
+    os.system(
+        f"rsync -az --exclude='__pycache__' --exclude='._*'"
+        f" {REPO_ROOT}/host-agent/ {VPS}:{ADMIN}/host-agent/"
+    )
+
+    print("=== Sync lidb runtime build context ===")
+    run(VPS, f"mkdir -p {LIDB_BUILD}")
+    os.system(
+        f"rsync -az --exclude='__pycache__' --exclude='._*' --exclude='.git' "
+        f"--exclude='node_modules' --exclude='data-studio-ui/.next' "
+        f"{REPO_ROOT}/deploy/docker/lidb-runtime/ {VPS}:{LIDB_BUILD}/deploy/docker/lidb-runtime/"
+    )
+    os.system(
+        f"rsync -az --exclude='__pycache__' --exclude='._*' "
+        f"{REPO_ROOT}/scripts/ {VPS}:{LIDB_BUILD}/scripts/"
+    )
+    print("=== Checkout pinned lidb for runtime image ===")
+    lidb_pin = os.environ.get("LIDB_PIN", "").strip() or local(
+        ["python3", str(REPO_ROOT / "scripts" / "resolve-li-ci-pin.py"), "lidb"]
+    )
+    if len(lidb_pin) != 40:
+        raise SystemExit(f"Invalid lidb pin {lidb_pin!r}; set LIDB_PIN to a 40-char SHA")
+    run(
+        VPS,
+        f"bash {LIDB_BUILD}/scripts/checkout-li-gitlab.sh lidb {lidb_pin} {LIDB_BUILD}/lidb",
+    )
 
     print("=== Sync staging studio source ===")
     run(VPS, f"mkdir -p {STUDIO}")
-    os.system(f"rsync -az --delete --exclude=node_modules --exclude=.next --exclude=.git"
-              f" --exclude=.env --exclude='._*' --exclude=__pycache__"
-              f" {REPO_ROOT}/data-studio-ui/ {VPS}:{STUDIO}/")
+    os.system(
+        f"rsync -az --delete --exclude=node_modules --exclude=.next --exclude=.git"
+        f" --exclude=.env --exclude='._*' --exclude=__pycache__"
+        f" {REPO_ROOT}/data-studio-ui/ {VPS}:{STUDIO}/"
+    )
 
-    # Sync .env.hetzner if present (Hetzner API token for VM provisioning)
     hetzner_env = REPO_ROOT / "deploy" / "compose" / ".env.hetzner"
     if hetzner_env.is_file():
         print("=== Sync .env.hetzner ===")
@@ -158,8 +212,22 @@ def main():
     else:
         print("WARN: .env.hetzner not found — Hetzner provisioning disabled")
 
+    staging_env = REPO_ROOT / "deploy" / "compose" / ".env.staging"
+    if staging_env.is_file():
+        print("=== Sync .env.staging (secrets) ===")
+        os.system(f"rsync -az {staging_env} {VPS}:{ADMIN}/.env.staging")
+    else:
+        print(
+            "WARN: deploy/compose/.env.staging not found locally — "
+            f"ensure {ADMIN}/.env.staging exists on the VPS "
+            "(copy from deploy/compose/.env.staging.example)"
+        )
+
     print("=== Write staging compose file ===")
-    run(VPS, f"cat > {ADMIN}/docker-compose.staging.yml << 'STAGINGEOF'\n{STAGING_COMPOSE}\nSTAGINGEOF")
+    run(
+        VPS,
+        f"cat > {ADMIN}/docker-compose.staging.yml << 'STAGINGEOF'\n{STAGING_COMPOSE}\nSTAGINGEOF",
+    )
 
     print("=== Build staging images ===")
     if rebuild:
@@ -168,14 +236,16 @@ def main():
         run(VPS, f"cd {ADMIN} && podman compose -f docker-compose.staging.yml build")
 
     print("=== Deploy staging stack ===")
-    run(VPS,
+    run(
+        VPS,
         f"cd {ADMIN} && podman compose -f docker-compose.staging.yml "
         f"up -d --force-recreate && "
-        f"podman compose -f docker-compose.staging.yml ps")
+        f"podman compose -f docker-compose.staging.yml ps",
+    )
     print("\n=== Staging stack deployed ===")
-    print(f"  Staging studio:   https://app-stage.librebase.xyz")
-    print(f"  Staging admin:    http://127.0.0.1:54331 (internal)")
-    print(f"  Staging DB:       postgresql://postgres:s3cr3t_staging_db@127.0.0.1:54332/postgres")
+    print("  Staging studio:   https://app-stage.librebase.xyz")
+    print("  Staging admin:    http://127.0.0.1:54331 (internal)")
+    print("  Staging lidb:     http://staging-lidb:54320 (librebase-net; admin via LIBREBASE_LIDB_URL)")
 
 
 if __name__ == "__main__":

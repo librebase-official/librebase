@@ -8,7 +8,9 @@ Interim Python `ThreadingHTTPServer` + SQLite until li-httpd + lic seam + lidb l
 
 ```bash
 python admin-api/scripts/admin_server.py
-# env: LIBREBASE_ADMIN_BIND, LIBREBASE_ADMIN_PORT (54330), LIBREBASE_ADMIN_DB_PATH, LIBREBASE_ADMIN_JWT_SECRET
+# env: LIBREBASE_ADMIN_BIND, LIBREBASE_ADMIN_PORT (54330), LIBREBASE_ADMIN_DB_PATH,
+#      LIBREBASE_LIDB_URL (http(s)://… lidb supervisor — preferred for staging/cloud),
+#      LIBREBASE_DB_DSN (Postgres), LIBREBASE_ADMIN_JWT_SECRET
 ```
 
 ## Smoke

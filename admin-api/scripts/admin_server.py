@@ -13,7 +13,10 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
+import subprocess
+import threading
 import struct
 import sys
 import time
@@ -801,9 +804,21 @@ def row_mcp_key(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class LiorgDb:
-    def __init__(self, path: Path | None = None, dsn: str | None = None) -> None:
+    def __init__(
+        self,
+        path: Path | None = None,
+        dsn: str | None = None,
+        lidb_url: str | None = None,
+    ) -> None:
         self._backend = "sqlite"
-        if dsn:
+        self.conn: Any = None
+        self._lidb_mode: str | None = None
+        self._lidb_http_base: str | None = None
+        self._lidb_data_dir: Path | None = None
+        self._lidb_lock = threading.Lock()
+        if lidb_url:
+            self._init_lidb(lidb_url)
+        elif dsn:
             self._init_postgres(dsn)
         else:
             assert path is not None
@@ -811,6 +826,62 @@ class LiorgDb:
             self.conn = sqlite3.connect(path, check_same_thread=False)
             self.conn.row_factory = sqlite3.Row
             self.migrate()
+
+    def _init_lidb(self, url: str) -> None:
+        """Connect to lidb via HTTP (/v1/sql) or local data dir (lidb-engine exec-json)."""
+        raw = url.strip()
+        parsed = urlparse(raw)
+        scheme = (parsed.scheme or "").lower()
+        if scheme in ("http", "https"):
+            base = raw.rstrip("/")
+            if base.endswith("/v1/sql"):
+                base = base[: -len("/v1/sql")]
+            self._lidb_http_base = base
+            self._lidb_data_dir = None
+            self._lidb_mode = "http"
+        elif scheme == "file":
+            self._lidb_data_dir = Path(parsed.path)
+            self._lidb_http_base = None
+            self._lidb_mode = "embed"
+        elif scheme == "lidb":
+            # lidb:///var/lib/admin-meta
+            self._lidb_data_dir = Path(parsed.path or parsed.netloc)
+            self._lidb_http_base = None
+            self._lidb_mode = "embed"
+        else:
+            raise ValueError(
+                f"LIBREBASE_LIDB_URL must be http(s):// or file:// or lidb://, got {url!r}"
+            )
+        if self._lidb_mode == "embed":
+            assert self._lidb_data_dir is not None
+            self._lidb_data_dir.mkdir(parents=True, exist_ok=True)
+            self._lidb_embed_open()
+        self._backend = "lidb"
+        self.migrate()
+
+    def _lidb_engine_bin(self) -> str:
+        for candidate in [
+            os.environ.get("LIDB_ENGINE", "").strip(),
+            shutil.which("lidb-engine") or "",
+            "/usr/local/bin/lidb-engine",
+            "/opt/li/lidb/build/lidb-engine",
+        ]:
+            if candidate and Path(candidate).is_file():
+                return candidate
+        raise RuntimeError("lidb-engine not found for LIBREBASE_LIDB_URL embed mode")
+
+    def _lidb_embed_open(self) -> None:
+        embed = self._lidb_engine_bin()
+        data_dir = str(self._lidb_data_dir)
+        for args in (["open", data_dir], ["migrate", data_dir]):
+            subprocess.run(
+                [embed, *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=data_dir,
+                timeout=120,
+            )
 
     def _init_postgres(self, dsn: str) -> None:
         """Connect to Supabase/Postgres using psycopg2."""
@@ -828,9 +899,106 @@ class LiorgDb:
         """Convert SQLite ? placeholders to Postgres %s."""
         return sql.replace("?", "%s")
 
+    @staticmethod
+    def _lidb(sql: str) -> str:
+        """Convert SQLite ? placeholders to lidb $1, $2, …"""
+        out: list[str] = []
+        n = 0
+        for ch in sql:
+            if ch == "?":
+                n += 1
+                out.append(f"${n}")
+            else:
+                out.append(ch)
+        return "".join(out)
+
+    @staticmethod
+    def _lidb_param(value: Any) -> Any:
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        return str(value)
+
+    @staticmethod
+    def _lidb_error_benign(msg: str) -> bool:
+        low = msg.lower()
+        return (
+            "duplicate column" in low
+            or "already exists" in low
+            or "duplicate key" in low
+        )
+
+    def _lidb_exec(self, sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any]:
+        sql_ready = self._lidb(sql)
+        param_list = [self._lidb_param(p) for p in params]
+        with self._lidb_lock:
+            if self._lidb_mode == "http":
+                assert self._lidb_http_base is not None
+                payload = json.dumps({"sql": sql_ready, "params": param_list}).encode()
+                req = urllib.request.Request(
+                    f"{self._lidb_http_base}/v1/sql",
+                    data=payload,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=120) as resp:
+                        body = json.loads(resp.read().decode())
+                except urllib.error.HTTPError as exc:
+                    detail = exc.read().decode(errors="replace")
+                    try:
+                        body = json.loads(detail)
+                    except json.JSONDecodeError:
+                        body = {"ok": False, "error": detail or str(exc)}
+                if body.get("ok"):
+                    return body
+                err = str(body.get("error", body))
+                if self._lidb_error_benign(err):
+                    return {"ok": True, "rows": [], "message": err}
+                return {"ok": False, "error": err}
+
+            assert self._lidb_data_dir is not None
+            embed = self._lidb_engine_bin()
+            data_dir = str(self._lidb_data_dir)
+            try:
+                result = subprocess.run(
+                    [embed, "exec-json", data_dir, sql_ready],
+                    input=json.dumps(param_list),
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                    cwd=data_dir,
+                )
+            except subprocess.TimeoutExpired:
+                return {"ok": False, "error": "timeout"}
+            stdout = (result.stdout or "").strip()
+            if stdout:
+                try:
+                    parsed = json.loads(stdout)
+                except json.JSONDecodeError as exc:
+                    return {"ok": False, "error": f"json decode: {exc}", "raw": stdout[:200]}
+                if "rows" in parsed:
+                    return {
+                        "ok": True,
+                        "rows": parsed.get("rows", []),
+                        "affected": parsed.get("affected", 0),
+                    }
+                if "error" in parsed:
+                    err = str(parsed["error"])
+                    if self._lidb_error_benign(err):
+                        return {"ok": True, "rows": [], "message": err}
+                    return {"ok": False, "error": err}
+            stderr = (result.stderr or "").strip()
+            if result.returncode != 0 and stderr:
+                if self._lidb_error_benign(stderr):
+                    return {"ok": True, "rows": [], "message": stderr}
+                return {"ok": False, "error": stderr or f"exit {result.returncode}"}
+            return {"ok": True, "rows": [], "message": "statement executed"}
+
     def migrate(self) -> None:
         if self._backend == "postgres":
             self._psql_migrate()
+        elif self._backend == "lidb":
+            self._lidb_migrate()
         else:
             self._sqlite_migrate()
 
@@ -910,10 +1078,55 @@ class LiorgDb:
             )
             self.conn.commit()
 
+    def _lidb_migrate(self) -> None:
+        self.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations ("
+            "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        for migration in sorted(MIGRATIONS.glob("*.sql")):
+            version = migration.name
+            done = self.fetchone(
+                "SELECT 1 FROM schema_migrations WHERE version = ?", (version,)
+            )
+            if done:
+                continue
+            sql = migration.read_text(encoding="utf-8")
+            cleaned_lines: list[str] = []
+            for line in sql.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("--"):
+                    continue
+                cleaned_lines.append(line)
+            for stmt in "\n".join(cleaned_lines).split(";"):
+                stmt = stmt.strip()
+                if not stmt:
+                    continue
+                result = self._lidb_exec(stmt, ())
+                if not result.get("ok"):
+                    msg = str(result.get("error", ""))
+                    if not self._lidb_error_benign(msg):
+                        raise RuntimeError(msg)
+            self.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (version, utc_now()),
+            )
+
     def close(self) -> None:
-        self.conn.close()
+        if self.conn is not None:
+            self.conn.close()
 
     def fetchone(self, sql: str, params: tuple[Any, ...] = ()) -> Mapping[str, Any] | None:
+        if self._backend == "lidb":
+            result = self._lidb_exec(sql, params)
+            if not result.get("ok"):
+                raise RuntimeError(str(result.get("error", result)))
+            rows = result.get("rows") or []
+            if not rows:
+                return None
+            row = rows[0]
+            if isinstance(row, dict):
+                return row
+            return dict(row)
         if self._backend == "postgres":
             cur = self.conn.cursor(cursor_factory=self._real_dict_cursor)
             cur.execute(self._psql(sql), params)
@@ -925,6 +1138,12 @@ class LiorgDb:
         return {k: row[k] for k in row.keys()}
 
     def fetchall(self, sql: str, params: tuple[Any, ...] = ()) -> list[Mapping[str, Any]]:
+        if self._backend == "lidb":
+            result = self._lidb_exec(sql, params)
+            if not result.get("ok"):
+                raise RuntimeError(str(result.get("error", result)))
+            rows = result.get("rows") or []
+            return [r if isinstance(r, dict) else dict(r) for r in rows]
         if self._backend == "postgres":
             cur = self.conn.cursor(cursor_factory=self._real_dict_cursor)
             cur.execute(self._psql(sql), params)
@@ -933,6 +1152,11 @@ class LiorgDb:
         return [{k: row[k] for k in row.keys()} for row in cur.fetchall()]
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        if self._backend == "lidb":
+            result = self._lidb_exec(sql, params)
+            if not result.get("ok"):
+                raise RuntimeError(str(result.get("error", result)))
+            return
         if self._backend == "postgres":
             cur = self.conn.cursor()
             cur.execute(self._psql(sql), params)
@@ -4218,7 +4442,14 @@ def main() -> None:
             os.environ.get("LIORG_PORT", "54330"),
         )
     )
+    lidb_url = os.environ.get("LIBREBASE_LIDB_URL", "").strip() or None
     db_dsn = os.environ.get("LIBREBASE_DB_DSN", "").strip() or None
+    if lidb_url and db_dsn:
+        print(
+            "WARNING: LIBREBASE_LIDB_URL is set; ignoring LIBREBASE_DB_DSN.",
+            file=sys.stderr,
+        )
+        db_dsn = None
     db_path = Path(
         os.environ.get(
             "LIBREBASE_ADMIN_DB_PATH",
@@ -4239,12 +4470,17 @@ def main() -> None:
             file=sys.stderr,
         )
 
-    db = LiorgDb(dsn=db_dsn, path=None if db_dsn else db_path)
+    db = LiorgDb(
+        dsn=db_dsn,
+        lidb_url=lidb_url,
+        path=None if (db_dsn or lidb_url) else db_path,
+    )
     LiorgHandler.db = db
     LiorgHandler.jwt_secret = secret
 
     server = ThreadingHTTPServer((host, port), LiorgHandler)
-    sys.stderr.write(f"librebase-admin listening on http://{host}:{port} db={db_dsn or db_path}\n")
+    db_label = lidb_url or db_dsn or str(db_path)
+    sys.stderr.write(f"librebase-admin listening on http://{host}:{port} db={db_label}\n")
     try:
         server.serve_forever()
     finally:

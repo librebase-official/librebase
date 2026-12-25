@@ -173,7 +173,9 @@ class SupervisorHandler(BaseHTTPRequestHandler):
             if not sql:
                 self._send_json(400, {"error": "sql is required"})
                 return
-            result = execute_sql(sql)
+            raw_params = body.get("params", [])
+            params = [str(p) for p in raw_params] if isinstance(raw_params, list) else []
+            result = execute_sql(sql, params)
             self._send_json(200 if result.get("ok") else 500, result)
             return
 
