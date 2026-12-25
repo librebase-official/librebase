@@ -1,17 +1,28 @@
+# Local/homelab staging stack. Copy deploy/compose/.env.staging.example → .env.staging.
 services:
-  db:
-    image: postgres:16-alpine
-    container_name: staging-db
+  lidb:
+    image: ${LIBREBASE_LIDB_IMAGE:-librebase/lidb-runtime:dev}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/lidb-runtime/Dockerfile.prod
+    container_name: staging-lidb
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: stagingpass
-      POSTGRES_DB: librebase
+      APP_NAME: admin-meta
+      LI_DATA_DIR: /data
+      LIDB_RUNTIME_MODE: production
+      LIBREBASE_API_PORT: "54320"
     volumes:
-      - staging_db_data:/var/lib/postgresql/data
+      - staging_lidb_data:/data
     ports:
-      - "15432:5432"
+      - "15433:54320"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:54320/health')",
+        ]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -21,19 +32,19 @@ services:
     container_name: staging-admin
     ports:
       - "54331:54330"
+    env_file:
+      - .env.staging
     environment:
-      ADMIN_DB_HOST: db
-      ADMIN_DB_PORT: "5432"
-      ADMIN_DB_USER: postgres
-      ADMIN_DB_PASS: stagingpass
-      ADMIN_DB_NAME: librebase
-      ADMIN_PORT: "54330"
-      ADMIN_DASHBOARD_TOKEN: staging-dashboard-token
-      LIBREBASE_GROK_CLIENT_ID: b1a00492-073a-47ea-816f-4c329264a828
+      LIBREBASE_ADMIN_BIND: 0.0.0.0
+      LIBREBASE_ADMIN_PORT: "54330"
+      LIBREBASE_LIDB_URL: http://lidb:54320
       LIBREBASE_KMS_URL: http://kms:54340
+      LIBREBASE_GROK_CLIENT_ID: ${LIBREBASE_GROK_CLIENT_ID:-}
     depends_on:
-      db:
+      lidb:
         condition: service_healthy
+      kms:
+        condition: service_started
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:54330/health"]
       interval: 15s
@@ -43,6 +54,8 @@ services:
   kms:
     image: staging-kms
     container_name: staging-kms
+    env_file:
+      - .env.staging
     environment:
       LIBREBASE_KMS_BIND: 0.0.0.0
       LIBREBASE_KMS_PORT: "54340"
@@ -55,6 +68,8 @@ services:
     container_name: staging-studio
     ports:
       - "3006:3005"
+    env_file:
+      - .env.staging
     environment:
       NODE_ENV: production
       PORT: "3005"
@@ -74,5 +89,5 @@ services:
       - studio
 
 volumes:
-  staging_db_data:
+  staging_lidb_data:
   staging_kms_data:

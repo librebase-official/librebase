@@ -4,6 +4,7 @@
 
 ### 2026-12-25
 
+- Staging metadata store moved from Postgres (`postgres:16-alpine`) to **lidb**: OSS `admin-api` accepts `LIBREBASE_LIDB_URL` (HTTP supervisor or local embed), staging compose and `deploy/deploy-staging.py` wire a `lidb` service, and hardcoded staging secrets were removed in favor of `.env.staging` (see `deploy/compose/.env.staging.example`). OLTP compare workflow unchanged (Postgres baseline only).
 - Pinned `lic` to `v0.4.0` (`8299b11753ea`) with SHA-256 verified CI downloads, and renewed all 19 `.li` contracts for the v0.4.0 rules ([#110](https://github.com/librebase-official/librebase/pull/110), `04549645`).
 - Added `vX.Y.Z` tags on version bump in `version-bump.yml`, documented the self-hosting upgrade path in `docs/self-hosting.md` (#89), and prepared npm and PyPI MCP package metadata (#91, #92) ([#119](https://github.com/librebase-official/librebase/pull/119), `81ae7a9b`).
 - Added the Apache-2.0 root `LICENSE` and wired it into `mcp/pyproject.toml` and `packages/mcp/package.json` ([#120](https://github.com/librebase-official/librebase/pull/120), `5d357f91`).
