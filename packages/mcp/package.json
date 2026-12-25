@@ -16,7 +16,7 @@
     "smoke": "node test/bridge.unit.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.1"
+    "@modelcontextprotocol/sdk": "^1.32.0"
   },
   "engines": {
     "node": ">=20"
