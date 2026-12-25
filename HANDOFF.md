@@ -1,6 +1,10 @@
 # Librebase — Agent Handoff
 
-Last updated: 2026-08-15 (Stripe billing backend + waitlist fix).
+Last updated: 2026-12-25 (lidb pin bump for issue #93).
+
+## 2026-12-25
+
+- Issue [#93](https://github.com/librebase-official/librebase/issues/93): pinned **lidb** to `4abcb2ce394b169d728b06d66f5b2d4ca9b8a1e1` in `docs/li-dependency-pins.md`. CI fetches lidb from GitLab when needed and runs `lidb_native_catalog_exec_test` plus Python exec-json checks in `tests/test_lidb_sql_issue93.py`.
 
 ## What this covers
 

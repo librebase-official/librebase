@@ -6,12 +6,12 @@
 
 ## CI pins (GitHub Actions — full 40-char commit SHAs)
 
-Public mirrors: `li-langverse/lidb`, `li-langverse/lis` on GitHub. OLTP and HTTP compare workflows parse this table only (short SHAs fail `actions/checkout`).
+Public mirrors: `li-langverse/lidb`, `li-langverse/lis` on GitHub. CI resolves pins from this table. When the GitHub mirror lags GitLab `main`, workflows shallow-fetch **lidb** from `gitlab.lilangverse.xyz` via `scripts/checkout-li-gitlab.sh` (full 40-char SHA required).
 
 | Dep | Repository | Pin |
 |-----|------------|-----|
 | **lic** | `li-langverse/lic` | `v0.4.0` (`8299b11753ea`) |
-| **lidb** | `li-langverse/lidb` | `675db587e0cc29955f3971fbad8a0df1bc7a01ba` |
+| **lidb** | `li-langverse/lidb` | `4abcb2ce394b169d728b06d66f5b2d4ca9b8a1e1` |
 | **lis** | `li-langverse/lis` | `274773779d80a564872dc5cf73c3a1e1d5325348` |
 
 ## Sibling paths (dev / harness)
@@ -30,8 +30,8 @@ Public mirrors: `li-langverse/lidb`, `li-langverse/lis` on GitHub. OLTP and HTTP
 | Dep | Absolute path | Git (branch @ SHA) | Notes |
 |-----|---------------|--------------------|-------|
 | **lic** | GitLab release **v0.4.0** (`8299b11753ea`) | tag `v0.4.0` | Librebase licontainer CI + contracts: **lic ≥ 0.4.0** (`--li-kernel-check`, no `ensures true` on value procs). Dev: unpack [linux amd64 tarball](https://gitlab.lilangverse.xyz/li-langverse/lic/-/releases/v0.4.0/downloads/lic-0.4.0-linux-amd64.tar.gz). |
-| lidb | `C:\Users\Julian\Documents\Programming\li\lidb` | `main` @ `675db587e0cc29955f3971fbad8a0df1bc7a01ba` | Same as **CI pins** (OLTP hard gate) |
-| lidb (PH-DB-7 footprint) | same checkout | `main` @ `675db587e0cc29955f3971fbad8a0df1bc7a01ba` | Lean RSS gate + `lidb-bench --profile librebase-lean` |
+| lidb | `C:\Users\Julian\Documents\Programming\li\lidb` | `main` @ `4abcb2ce394b169d728b06d66f5b2d4ca9b8a1e1` | Same as **CI pins** (OLTP hard gate) |
+| lidb (PH-DB-7 footprint) | same checkout | `main` @ `4abcb2ce394b169d728b06d66f5b2d4ca9b8a1e1` | Lean RSS gate + `lidb-bench --profile librebase-lean` |
 | lis | `C:\Users\Julian\Documents\Programming\li\lis` | `main` @ `274773779d80a564872dc5cf73c3a1e1d5325348` | Same as **CI pins** (HTTP compare when enabled) |
 | li-oauth | `C:\Users\Julian\Documents\Programming\li-oauth` | `main` @ `92501c6` | OAuth scaffold |
 | li-edge | `C:\Users\Julian\Documents\Programming\li-edge` | `main` @ `7ed02b5` | Merged to main: `scripts/invoke.py` real runtime (Wave 7); set `LI_EDGE_ROOT` or sibling auto-discover |
@@ -43,8 +43,8 @@ Public mirrors: `li-langverse/lidb`, `li-langverse/lis` on GitHub. OLTP and HTTP
 
 | Check | Where | Pin / gate |
 |-------|-------|------------|
-| OLTP SQL hard gate | [`.github/workflows/oltp-compare.yml`](../.github/workflows/oltp-compare.yml) | lidb @ **`675db587e0cc29955f3971fbad8a0df1bc7a01ba`** (`engine_execjson`, `check_gate.py`) |
-| Lean RSS ≤ 64 MB steady | lidb `scripts/smoke.sh` + `lidb-bench --profile librebase-lean` | lidb @ **`675db587e0cc29955f3971fbad8a0df1bc7a01ba`** (PH-DB-7 merged to main) |
+| OLTP SQL hard gate | [`.github/workflows/oltp-compare.yml`](../.github/workflows/oltp-compare.yml) | lidb @ **`4abcb2ce394b169d728b06d66f5b2d4ca9b8a1e1`** (`engine_execjson`, `check_gate.py`) |
+| Lean RSS ≤ 64 MB steady | lidb `scripts/smoke.sh` + `lidb-bench --profile librebase-lean` | lidb @ **`4abcb2ce394b169d728b06d66f5b2d4ca9b8a1e1`** (PH-DB-7 merged to main) |
 | Honesty doc | [lidb `docs/footprint.md`](https://gitlab.lilangverse.xyz/li-langverse/lidb/-/blob/main/docs/footprint.md) | Targets are **aims** until PH-DB-7 CI publishes green RSS rows |
 | Marketing unlock | [`benchmarks/oltp-compare/MARKETING_UNLOCK.md`](../benchmarks/oltp-compare/MARKETING_UNLOCK.md) | Requires measured RSS **or** keep “64 MB aim” copy forever |
 
