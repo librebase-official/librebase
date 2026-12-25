@@ -21,6 +21,42 @@ jobs:
       - name: OSS Docker Compose smoke (setup + MCP org_whoami)
         run: bash scripts/compose-smoke.sh
 
+  lidb-sql-regression:
+    name: lidb SQL regression (issue #93)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve lidb pin from docs/li-dependency-pins.md
+        id: pin
+        run: |
+          set -euo pipefail
+          PIN="$(python3 scripts/resolve-li-ci-pin.py lidb)"
+          echo "sha=$PIN" >> "$GITHUB_OUTPUT"
+          echo "Resolved lidb pin: $PIN"
+
+      - name: Checkout lidb at pin (GitLab)
+        run: bash scripts/checkout-li-gitlab.sh lidb "${{ steps.pin.outputs.sha }}" _deps/lidb
+
+      - name: Build lidb-engine and run LIB-198 regression
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake g++ ninja-build
+          cd _deps/lidb
+          cmake -S . -B build/regression -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/regression --target lidb-engine lidb_native_catalog_exec_test -j"$(nproc)"
+          ./build/regression/lidb_native_catalog_exec_test
+
+      - name: Python exec-json regression (issue #93)
+        env:
+          LIDB_ENGINE: ${{ github.workspace }}/_deps/lidb/build/regression/lidb-engine
+        run: python -m unittest tests.test_lidb_sql_issue93.TestLidbSqlIssue93
+
   test:
     runs-on: ubuntu-latest
     defaults:

@@ -62,15 +62,12 @@ jobs:
           echo "sha=$PIN" >> "$GITHUB_OUTPUT"
           echo "Resolved lidb pin: $PIN"
 
-      - name: Checkout lidb at pin
+      - name: Checkout lidb at pin (GitLab)
         id: lidb
-        uses: actions/checkout@v4
-        with:
-          repository: li-langverse/lidb
-          ref: ${{ steps.pin.outputs.sha }}
-          path: _deps/lidb
-          fetch-depth: 1
         continue-on-error: true
+        env:
+          LIDB_PIN: ${{ steps.pin.outputs.sha }}
+        run: bash scripts/checkout-li-gitlab.sh lidb "$LIDB_PIN" _deps/lidb
 
       - name: Build lidb-engine (smoke)
         id: build
@@ -224,15 +221,12 @@ jobs:
           echo "sha=$PIN" >> "$GITHUB_OUTPUT"
           echo "Resolved lis pin: $PIN"
 
-      - name: Checkout lidb at pin
+      - name: Checkout lidb at pin (GitLab)
         id: lidb
-        uses: actions/checkout@v4
-        with:
-          repository: li-langverse/lidb
-          ref: ${{ steps.lidb_pin.outputs.sha }}
-          path: _deps/lidb
-          fetch-depth: 1
         continue-on-error: true
+        env:
+          LIDB_PIN: ${{ steps.lidb_pin.outputs.sha }}
+        run: bash scripts/checkout-li-gitlab.sh lidb "$LIDB_PIN" _deps/lidb
 
       - name: Checkout lis at pin
         id: lis
