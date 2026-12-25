@@ -189,10 +189,90 @@ If you restore an older volume backup onto a newer image, start the stack once a
 
 ## Upgrades
 
-1. Back up Docker volumes (`librebase-admin-data`, `librebase-kms-data`).
-2. Bump `LIBREBASE_VERSION` in `deploy/compose/.env` after pulling the new release. `scripts/sync-version.py` updates `deploy/compose/compose.env` as a repo reference — copy that value into `.env` when upgrading.
-3. From `deploy/compose/`: `docker compose up -d --build`.
-4. Verify Admin health inside the stack (`docker compose exec librebase-admin wget -qO- http://127.0.0.1:54330/health`) and sign-in to Studio.
+Each merge to `main` bumps the repo `VERSION` file and (via CI) creates a matching git tag **`vX.Y.Z`** and a GitHub Release. Use these tags for reproducible self-host deployments and version-to-version upgrades. Package publishes use separate tags (`npm-v*` / `mcp-py-v*`) and are unrelated to the platform release tag.
+
+### Pin a release
+
+List tags:
+
+```bash
+git fetch --tags origin
+git tag -l 'v0.1.*'
+```
+
+Check out the release you want (example `0.1.48`):
+
+```bash
+git checkout v0.1.48
+```
+
+Record the version for compose:
+
+```bash
+grep -E '^LIBREBASE_VERSION=' deploy/compose/compose.env
+# copy that value into deploy/compose/.env as LIBREBASE_VERSION
+```
+
+### Upgrade from one `vX.Y.Z` to another
+
+Example: moving from `v0.1.47` → `v0.1.48` (same steps for any patch release in the 0.1.x line).
+
+1. **Back up** Docker volumes before touching the stack:
+
+   ```bash
+   docker run --rm \
+     -v librebase-deploy_librebase-admin-data:/data \
+     -v "$(pwd)/backup:/backup" \
+     alpine tar czf /backup/librebase-admin-data.tar.gz -C /data .
+   docker run --rm \
+     -v librebase-deploy_librebase-kms-data:/data \
+     -v "$(pwd)/backup:/backup" \
+     alpine tar czf /backup/librebase-kms-data.tar.gz -C /data .
+   ```
+
+   Volume names may differ if your compose project name is not `librebase-deploy`; run `docker volume ls | grep librebase` and adjust.
+
+2. **Fetch the new tag** in your clone:
+
+   ```bash
+   git fetch --tags origin
+   git checkout v0.1.48   # target release
+   ```
+
+3. **Set build version** in `deploy/compose/.env`:
+
+   ```bash
+   # must match the checked-out tag (also in VERSION and deploy/compose/compose.env)
+   LIBREBASE_VERSION=0.1.48
+   ```
+
+4. **Rebuild and restart** from `deploy/compose/`:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+5. **Migrations** — Admin API and KMS apply SQL from `admin-api/migrations/` on startup (see **Migrations** above). Watch logs on the first boot after upgrade:
+
+   ```bash
+   docker compose logs -f librebase-admin kms
+   ```
+
+6. **Verify** health and console access:
+
+   ```bash
+   docker compose exec librebase-admin wget -qO- http://127.0.0.1:54330/health
+   ```
+
+   Open Studio, sign in, and confirm MCP `org_whoami` if you rely on agent keys.
+
+### Upgrade from a moving `main` checkout
+
+If you track `main` instead of tags, pull latest, read `VERSION` (or `deploy/compose/compose.env`), set `LIBREBASE_VERSION` in `.env` to that value, then run steps 1, 4–6 above. Prefer **`vX.Y.Z` tags** for production so upgrades are explicit and testable.
+
+### Roll back
+
+Check out the previous tag, set `LIBREBASE_VERSION` to match, `docker compose up -d --build`, and restore volume backups only if the newer migration left the databases incompatible (rare for patch releases within 0.1.x).
 
 ## Reverse proxy (recommended for production)
 

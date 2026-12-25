@@ -20,9 +20,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/librebase-official/librebase"
+Homepage = "https://github.com/librebase-official/librebase/tree/main/mcp"
 Repository = "https://github.com/librebase-official/librebase"
 Documentation = "https://github.com/librebase-official/librebase/tree/main/mcp"
+Issues = "https://github.com/librebase-official/librebase/issues"
 
 [project.scripts]
 librebase-mcp = "librebase_mcp.__main__:main"

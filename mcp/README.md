@@ -1,11 +1,11 @@
 # librebase-mcp (Python stdio bridge)
 
-Stdio MCP **bridge** to hosted Librebase MCP — same contract as `packages/mcp` on Node.
+Stdio MCP **bridge** to hosted Librebase MCP — same contract as `@librebase/mcp` on Node. Tool definitions always come from the live hosted `tools/list`; this package proxies JSON-RPC over stdio to your Studio or self-hosted `POST /api/mcp` endpoint.
 
-- **URL:** `LIBREBASE_MCP_URL` (default `https://app.librebase.xyz/api/mcp`)
-- **Auth:** `auth_start` / `auth_poll` on the hosted server, or `LIBREBASE_MCP_TOKEN` (`lb_mcp_*` / `lb_agt_*`). `LIBREBASE_MCP_KEY` is a deprecated alias.
+- **URL:** `LIBREBASE_MCP_URL` (default `https://app.librebase.xyz/api/mcp`; self-host: `http://127.0.0.1:3005/api/mcp` or your public Studio URL)
+- **Auth:** device flow via hosted `auth_start` / `auth_poll`, or `LIBREBASE_MCP_TOKEN` (`lb_mcp_*` / `lb_agt_*`). `LIBREBASE_MCP_KEY` is a deprecated alias.
 
-> Packaging: `pip install librebase-mcp` / `uvx librebase-mcp` (prep — not published yet, LIB-150). Until then, run from a **Librebase repo checkout** (`python3 -m librebase_mcp`).
+> **PyPI:** `pip install librebase-mcp` / `uvx librebase-mcp` is prepared in `pyproject.toml` but **not published yet** (LIB-150). Until publish, run from a **Librebase repo checkout** (`python3 -m librebase_mcp`). License SPDX on PyPI is TBD before first publish.
 
 ## Local checkout (recommended today)
 

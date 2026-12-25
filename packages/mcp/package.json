@@ -20,6 +20,19 @@
   "engines": {
     "node": ">=20"
   },
+  "homepage": "https://github.com/librebase-official/librebase/tree/main/packages/mcp",
+  "bugs": {
+    "url": "https://github.com/librebase-official/librebase/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "librebase",
+    "lidb",
+    "postgres",
+    "stdio",
+    "bridge"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/librebase-official/librebase.git",
