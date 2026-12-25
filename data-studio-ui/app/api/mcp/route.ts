@@ -7,7 +7,7 @@
 import { NextResponse } from "next/server";
 import {
   connectorMcpToolsForKinds,
-  parseConnectorToolName,
+  resolveConnectorToolRoute,
 } from "@/lib/hosted-mcp-connector-tools";
 import { HOSTED_MCP_TOOLS } from "@/lib/hosted-mcp-tools";
 import { adminApiEnabled, adminBaseUrl } from "@/lib/librebase-admin-client";
@@ -192,28 +192,28 @@ async function callTool(
     case "key_delete":
       return adminFetch("DELETE", `/org/v1/keys/${String(args.keyId)}`, token);
     default: {
-      const parsed = parseConnectorToolName(name);
-      if (!parsed) {
+      const route = resolveConnectorToolRoute(name);
+      if (!route) {
         return { error: "not_found", message: `unknown tool ${name}` };
       }
-      const { kind, action } = parsed;
-      if (action === "read") {
-        const query =
-          args.query && typeof args.query === "object" && !Array.isArray(args.query)
-            ? (args.query as Record<string, unknown>)
-            : {};
+      const { kind, handler, operation } = route;
+      if (handler === "read") {
+        const query: Record<string, unknown> = {
+          ...clean(args),
+          operation: operation ?? undefined,
+        };
         return adminFetch("POST", `/org/v1/orgs/${orgId}/connectors/${kind}/read`, token, {
           query,
         });
       }
-      if (action === "write_prepare") {
+      if (handler === "write_prepare") {
         const botId = String(args.botId ?? "");
         return adminFetch(
           "POST",
           `/org/v1/orgs/${orgId}/bots/${botId}/connectors/${kind}/writes/prepare`,
           token,
           {
-            operation: String(args.operation ?? ""),
+            operation: operation ?? String(args.operation ?? ""),
             payload: args.payload ?? {},
           },
         );

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -33,11 +34,18 @@ def load_module(name: str, path: Path):
     return module
 
 
+def _default_mock_http(method: str, url: str, headers: dict, body: bytes | None) -> dict:
+    return {"status": 200, "headers": {}, "body": {"ok": True}, "raw": b'{"ok":true}'}
+
+
 class TestConnectors(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.mod = load_server()
         cls._tmp = tempfile.TemporaryDirectory()
+
+        cls._connector_http = sys.modules["connector_http"]
+        cls._connector_http.set_http_json(_default_mock_http)
 
         from kms.server import KmsHandler
         from kms.store import KmsStore
@@ -107,6 +115,7 @@ class TestConnectors(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
+        cls._connector_http.set_http_json(None)
         cls.httpd.shutdown()
         cls.httpd.server_close()
         cls.kms.shutdown()
@@ -208,14 +217,14 @@ class TestConnectors(unittest.TestCase):
             {
                 "connectorKind": "personio",
                 "credentials": {"token": "p-token"},
-                "config": {},
+                "config": {"mockBaseUrl": "https://personio.mock/v1"},
             },
             self.owner_token,
         )
         code, result = self._request(
             "POST",
             f"/org/v1/orgs/{self.org_id}/connectors/personio/read",
-            {"query": {"resource": "employees"}},
+            {"query": {"operation": "list_employees"}},
             self.owner_token,
         )
         self.assertEqual(code, 200)
@@ -248,13 +257,17 @@ class TestConnectors(unittest.TestCase):
         self._request(
             "POST",
             f"/org/v1/orgs/{self.org_id}/connectors",
-            {"connectorKind": "m365", "credentials": {"token": "ms"}, "config": {}},
+            {
+                "connectorKind": "m365",
+                "credentials": {"accessToken": "ms-token"},
+                "config": {"mockBaseUrl": "https://graph.mock/v1.0"},
+            },
             self.owner_token,
         )
         code, draft = self._request(
             "POST",
             f"/org/v1/orgs/{self.org_id}/bots/{self.bot_id}/connectors/m365/writes/prepare",
-            {"operation": "calendar.create", "payload": {"subject": "Audit"}},
+            {"operation": "send_mail", "payload": {"subject": "Audit"}},
             self.owner_token,
         )
         self.assertEqual(code, 201)
@@ -288,7 +301,7 @@ class TestConnectors(unittest.TestCase):
         _, draft2 = self._request(
             "POST",
             f"/org/v1/orgs/{self.org_id}/bots/{self.bot_id}/connectors/m365/writes/prepare",
-            {"operation": "calendar.create", "payload": {"subject": "Audit 2"}},
+            {"operation": "send_mail", "payload": {"subject": "Audit 2"}},
             self.owner_token,
         )
         draft2_id = draft2["id"]
@@ -313,7 +326,11 @@ class TestConnectors(unittest.TestCase):
         self._request(
             "POST",
             f"/org/v1/orgs/{self.org_id}/connectors",
-            {"connectorKind": "assfinet", "credentials": {"key": "a"}, "config": {}},
+            {
+                "connectorKind": "assfinet",
+                "credentials": {"apiKey": "a"},
+                "config": {"mockBaseUrl": "https://assfinet.mock"},
+            },
             self.owner_token,
         )
         headers = {"Authorization": f"Bearer {self.mcp_key}"}
@@ -325,7 +342,71 @@ class TestConnectors(unittest.TestCase):
         with urllib.request.urlopen(req) as resp:
             payload = json.loads(resp.read())
         self.assertIn("assfinet", payload["activeConnectorKinds"])
-        self.assertNotIn("datev", payload["activeConnectorKinds"])
+
+    def test_datev_write_blocked_until_approved(self) -> None:
+        self._request(
+            "POST",
+            f"/org/v1/orgs/{self.org_id}/connectors",
+            {
+                "connectorKind": "datev",
+                "credentials": {"accessToken": "d"},
+                "config": {"mockBaseUrl": "https://datev.mock"},
+            },
+            self.owner_token,
+        )
+        code, draft = self._request(
+            "POST",
+            f"/org/v1/orgs/{self.org_id}/bots/{self.bot_id}/connectors/datev/writes/prepare",
+            {"operation": "presort", "payload": {"documentId": "doc-1"}},
+            self.owner_token,
+        )
+        self.assertEqual(code, 201)
+        code, blocked = self._request(
+            "POST",
+            f"/org/v1/orgs/{self.org_id}/bots/{self.bot_id}/connectors/writes/{draft['id']}/execute",
+            {},
+            self.owner_token,
+        )
+        self.assertEqual(code, 403)
+        self.assertEqual(blocked.get("code"), "not_approved")
+
+    def test_gxp_every_read_audited(self) -> None:
+        self._request(
+            "POST",
+            f"/org/v1/orgs/{self.org_id}/connectors",
+            {
+                "connectorKind": "gxp_eqms",
+                "credentials": {"apiToken": "g"},
+                "config": {"mockBaseUrl": "https://gxp.mock"},
+            },
+            self.owner_token,
+        )
+        before = len(
+            self.db.fetchall(
+                "SELECT id FROM connector_audit_log WHERE org_id = ? AND connector_kind = ? AND direction = 'read'",
+                (self.org_id, "gxp_eqms"),
+            )
+        )
+        for op in ("list_documents", "get_document", "search_records"):
+            q = {"operation": op}
+            if op == "get_document":
+                q["documentId"] = "d1"
+            if op == "search_records":
+                q["q"] = "batch"
+            code, _ = self._request(
+                "POST",
+                f"/org/v1/orgs/{self.org_id}/connectors/gxp_eqms/read",
+                {"query": q},
+                self.owner_token,
+            )
+            self.assertEqual(code, 200, op)
+        after = len(
+            self.db.fetchall(
+                "SELECT id FROM connector_audit_log WHERE org_id = ? AND connector_kind = ? AND direction = 'read'",
+                (self.org_id, "gxp_eqms"),
+            )
+        )
+        self.assertEqual(after - before, 3)
 
 
 class TestConnectorUnits(unittest.TestCase):
@@ -354,13 +435,26 @@ class TestHostedConnectorMcpTools(unittest.TestCase):
         registry = ROOT / "data-studio-ui" / "lib" / "hosted-mcp-connector-tools.ts"
         text = registry.read_text(encoding="utf-8")
         self.assertIn("connectorMcpToolsForKinds", text)
-        # Runtime filtering lives in route.ts
+        self.assertIn("list_datev_documents", text)
+        self.assertIn("resolveConnectorToolRoute", text)
         route = (ROOT / "data-studio-ui" / "app" / "api" / "mcp" / "route.ts").read_text(
             encoding="utf-8"
         )
         self.assertIn("hostedMcpToolsForToken", route)
         self.assertIn("connectorMcpToolsForKinds", route)
-        self.assertNotIn("datev_read", (ROOT / "data-studio-ui" / "lib" / "hosted-mcp-tools.ts").read_text())
+        self.assertIn("resolveConnectorToolRoute", route)
+        hosted = (ROOT / "data-studio-ui" / "lib" / "hosted-mcp-tools.ts").read_text()
+        self.assertNotIn("list_datev_documents", hosted)
+
+    def test_mcp_tools_only_for_connected_kind(self) -> None:
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import connector_mcp_catalog
+
+        all_tools = connector_mcp_catalog.all_connector_mcp_tools_for_kinds(["datev"])
+        names = {t["name"] for t in all_tools}
+        self.assertIn("list_datev_documents", names)
+        self.assertNotIn("list_m365_files", names)
 
 
 if __name__ == "__main__":
