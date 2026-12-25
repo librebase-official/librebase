@@ -283,6 +283,72 @@ class Store:
             return result
 
 
+def _parse_postgrest_array(raw: str) -> list[str]:
+    """Parse PostgREST array literal ``{a,b}`` (simple comma-separated tokens)."""
+    s = raw.strip()
+    if not (s.startswith("{") and s.endswith("}")):
+        return [s] if s else []
+    inner = s[1:-1].strip()
+    if not inner:
+        return []
+    out: list[str] = []
+    cur: list[str] = []
+    in_quote = False
+    i = 0
+    while i < len(inner):
+        ch = inner[i]
+        if in_quote:
+            if ch == '"' and (i + 1 >= len(inner) or inner[i + 1] != '"'):
+                in_quote = False
+            elif ch == '"' and inner[i + 1] == '"':
+                cur.append('"')
+                i += 1
+            else:
+                cur.append(ch)
+        elif ch == '"':
+            in_quote = True
+        elif ch == ",":
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    out.append("".join(cur).strip())
+    return out
+
+
+def _as_array(value: Any) -> list[str] | None:
+    """Normalize a row cell to a list of strings for array operators."""
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [str(v) for v in value]
+    if isinstance(value, tuple):
+        return [str(v) for v in value]
+    s = str(value).strip()
+    if s.startswith("{") and s.endswith("}"):
+        return _parse_postgrest_array(s)
+    return None
+
+
+def _array_op(
+    value: Any, raw: str, *, mode: str
+) -> bool:
+    left = _as_array(value)
+    if left is None:
+        return False
+    right = _parse_postgrest_array(raw)
+    left_s = set(left)
+    right_s = set(right)
+    if mode == "cs":
+        return right_s <= left_s
+    if mode == "cd":
+        return left_s <= right_s
+    if mode == "ov":
+        return bool(left_s & right_s)
+    return False
+
+
 def match_filter(row: dict[str, Any], spec: str) -> bool:
     if "=" not in spec:
         return True
@@ -293,6 +359,11 @@ def match_filter(row: dict[str, Any], spec: str) -> bool:
     value = row.get(col)
     sval = "" if value is None else str(value)
     if op == "eq":
+        left_arr = _as_array(value)
+        if left_arr is not None or (raw.startswith("{") and raw.endswith("}")):
+            if left_arr is None:
+                left_arr = [] if value is None else [str(value)]
+            return left_arr == _parse_postgrest_array(raw)
         return sval == raw
     if op == "neq":
         return sval != raw
@@ -321,6 +392,12 @@ def match_filter(row: dict[str, Any], spec: str) -> bool:
             return value is True
         if raw.lower() == "false":
             return value is False
+    if op == "cs":
+        return _array_op(value, raw, mode="cs")
+    if op == "cd":
+        return _array_op(value, raw, mode="cd")
+    if op == "ov":
+        return _array_op(value, raw, mode="ov")
     return True
 
 
@@ -818,7 +895,18 @@ class Handler(BaseHTTPRequestHandler):
 
             self._send(200, self.store.mutate(add))
             return
-        self._send(200, {"ok": True, "rows": [], "message": "statement accepted"})
+        self._send(
+            400,
+            {
+                "error": "unsupported_sql",
+                "message": (
+                    "SQL statement is not supported by the file-backed runtime "
+                    "(lidb-engine unavailable). Use supported SELECT/CREATE paths or "
+                    "run with lidb-engine installed."
+                ),
+                "sql": sql[:500],
+            },
+        )
 
 
 def _tcp_acceptor(port: int, name: str) -> None:
