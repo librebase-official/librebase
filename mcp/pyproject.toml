@@ -8,8 +8,8 @@ description = "Stdio MCP server for Librebase Admin API (org, projects, instance
 readme = "README.md"
 requires-python = ">=3.10"
 dynamic = ["version"]
-# License SPDX TBD before first PyPI publish (LIB-150) — Julian will choose; no LICENSE file in repo yet.
-license = { text = "TODO: SPDX to be set before publish (LIB-150)" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "Librebase" }]
 keywords = ["mcp", "librebase", "model-context-protocol"]
 classifiers = [

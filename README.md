@@ -163,3 +163,7 @@ export LIC_ROOT=/path/to/lic
 Studio: `LIBREBASE_RUNTIME=licontainer`. K8s: Helm `containerRuntime: licontainer`.
 
 CI: `.github/workflows/licontainer-build.yml` (pure Li `lic build` only).
+
+## License
+
+Librebase is licensed under the [Apache License 2.0](LICENSE). Some vendored or upstream **Li** packages in this monorepo may carry separate licenses (for example GPL-3.0-or-later); see each package’s metadata where applicable.
