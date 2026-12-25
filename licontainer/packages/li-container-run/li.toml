@@ -10,6 +10,6 @@ li-container = { path = "../li-container" }
 
 [package.metadata.li]
 import_name = "container.run"
-min_lic = "0.1.0"
+min_lic = "0.4.0"
 maintainer = "librebase-official"
 pkg_id = "PKG-li-container-run"

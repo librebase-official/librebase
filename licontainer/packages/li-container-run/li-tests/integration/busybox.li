@@ -1,9 +1,8 @@
 import container
-import container.seam
 
-def integration_enabled() -> int
+def integration_enabled() raises IO, Alloc -> int
   requires true
-  ensures true
+  ensures result == container_env_is_i("LI_CONTAINER_INTEGRATION", "1")
   decreases 0
 =
   var buf: ptr = container_buf_alloc_i(16)
@@ -11,7 +10,7 @@ def integration_enabled() -> int
   container_buf_free_i(buf)
   return ok
 
-def main() -> int
+def main() raises Alloc, IO -> int
   requires true
   ensures result == 0
   decreases 0

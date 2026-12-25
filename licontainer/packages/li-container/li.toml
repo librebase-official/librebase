@@ -9,6 +9,6 @@ description = "Li Container Engine — core types and OCI surface"
 
 [package.metadata.li]
 import_name = "container"
-min_lic = "0.1.0"
+min_lic = "0.4.0"
 maintainer = "librebase-official"
 pkg_id = "PKG-li-container"

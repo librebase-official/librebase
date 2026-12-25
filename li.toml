@@ -11,7 +11,7 @@ description = "Librebase product CLI — Studio + Admin orchestrator over lis/li
 github_repo = "librebase"
 gitlab_repo = "librebase"
 import_name = "librebase"
-min_lic = "0.1.0"
+min_lic = "0.4.0"
 maintainer = "librebase-official"
 pkg_id = "PKG-librebase"
 
