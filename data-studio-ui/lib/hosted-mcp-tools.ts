@@ -1,6 +1,6 @@
 /**
- * Canonical hosted MCP tool manifest (POST /api/mcp → tools/list).
- * Mirrors packages/mcp Python definitions.
+ * Canonical hosted MCP **base** tool manifest (POST /api/mcp → tools/list).
+ * Connector tools are appended at runtime per org; see hosted-mcp-connector-tools.ts.
  */
 export interface HostedMcpTool {
   name: string;

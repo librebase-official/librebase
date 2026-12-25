@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
+import connector_api  # noqa: E402
 import mail_api  # noqa: E402
 import mail_pack  # noqa: E402
 
@@ -1928,6 +1929,22 @@ class LiorgHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/org/v1/mcp/connectors":
+            mcp = self.mcp_claims()
+            if mcp:
+                org_id = mcp["org_id"]
+            else:
+                claims = self.bearer_claims()
+                if not claims or not claims.get("org_id"):
+                    self.send_json(401, {"error": "unauthorized"})
+                    return
+                org_id = str(claims["org_id"])
+                if not self.require_org_member(org_id):
+                    return
+            kinds = connector_api.list_active_connector_kinds(self.db, org_id)
+            self.send_json(200, {"orgId": org_id, "activeConnectorKinds": kinds})
+            return
+
         if path == "/org/v1/mcp/org":
             mcp = self.mcp_claims()
             if not mcp:
@@ -1939,6 +1956,7 @@ class LiorgHandler(BaseHTTPRequestHandler):
                 "SELECT COUNT(*) AS n FROM instances WHERE org_id = ?", (org_id,)
             )
             limit = plan_instance_limit(org["plan"] if org else "suspended")
+            active_connectors = connector_api.list_active_connector_kinds(self.db, org_id)
             self.send_json(
                 200,
                 {
@@ -1947,6 +1965,7 @@ class LiorgHandler(BaseHTTPRequestHandler):
                     "edition": org["edition"] if org else "",
                     "plan": org["plan"] if org else "suspended",
                     "instanceLimit": limit,
+                    "activeConnectorKinds": active_connectors,
                     "instanceCount": count["n"] if count else 0,
                 },
             )
@@ -2242,6 +2261,14 @@ class LiorgHandler(BaseHTTPRequestHandler):
                     (org_id, bot_id),
                 )
             self.send_json(200, [row_approval(r) for r in rows])
+            return
+
+        org_connectors_list = re.fullmatch(r"/org/v1/orgs/([^/]+)/connectors", path)
+        if org_connectors_list:
+            org_id = org_connectors_list.group(1)
+            if not self.require_org_role(org_id, "admin"):
+                return
+            self.send_json(200, connector_api.list_connectors(self.db, org_id))
             return
 
         mail_oauth_clients = re.fullmatch(r"/org/v1/orgs/([^/]+)/mail/oauth-clients", path)
@@ -3147,6 +3174,135 @@ class LiorgHandler(BaseHTTPRequestHandler):
             self.send_json(201, row_approval(row))
             return
 
+        org_connectors_connect = re.fullmatch(r"/org/v1/orgs/([^/]+)/connectors", path)
+        if org_connectors_connect:
+            org_id = org_connectors_connect.group(1)
+            if not self.require_org_role(org_id, "admin"):
+                return
+            claims = self.bearer_claims() or {}
+            status, payload = connector_api.connect_connector(
+                self.db,
+                org_id,
+                body,
+                utc_now,
+                new_id,
+                kms_configured,
+                kms_seal,
+                str(claims.get("sub")) if claims.get("sub") else None,
+            )
+            self.send_json(status, payload)
+            return
+
+        connector_test = re.fullmatch(
+            r"/org/v1/orgs/([^/]+)/connectors/([^/]+)/test", path
+        )
+        if connector_test:
+            org_id, kind = connector_test.groups()
+            if not self.require_org_role(org_id, "admin"):
+                return
+            if not kms_configured():
+                self.send_json(503, {"error": "KMS not configured (set LIBREBASE_KMS_URL)"})
+                return
+            claims = self.bearer_claims() or {}
+            status, payload = connector_api.test_connector(
+                self.db,
+                org_id,
+                kind,
+                utc_now,
+                new_id,
+                kms_unseal,
+                str(claims.get("sub")) if claims.get("sub") else None,
+            )
+            self.send_json(status, payload)
+            return
+
+        connector_read = re.fullmatch(
+            r"/org/v1/orgs/([^/]+)/connectors/([^/]+)/read", path
+        )
+        if connector_read:
+            org_id, kind = connector_read.groups()
+            if not self.require_org_role(org_id, "member"):
+                return
+            if not kms_configured():
+                self.send_json(503, {"error": "KMS not configured (set LIBREBASE_KMS_URL)"})
+                return
+            claims = self.bearer_claims() or self.mcp_claims() or {}
+            query = body.get("query") if isinstance(body.get("query"), dict) else {}
+            status, payload = connector_api.connector_read(
+                self.db,
+                org_id,
+                kind,
+                query,
+                utc_now,
+                new_id,
+                kms_unseal,
+                str(claims.get("sub")) if claims.get("sub") else None,
+            )
+            self.send_json(status, payload)
+            return
+
+        connector_write_prepare = re.fullmatch(
+            r"/org/v1/orgs/([^/]+)/bots/([^/]+)/connectors/([^/]+)/writes/prepare",
+            path,
+        )
+        if connector_write_prepare:
+            org_id, bot_id, kind = connector_write_prepare.groups()
+            if not self.require_org_role(org_id, "member"):
+                return
+            bot_row = self.db.fetchone(
+                "SELECT id FROM bots WHERE org_id = ? AND id = ?",
+                (org_id, bot_id),
+            )
+            if not bot_row:
+                self.send_json(404, {"error": "bot not found"})
+                return
+            claims = self.bearer_claims() or self.mcp_claims()
+            if not claims or not claims.get("sub"):
+                self.send_json(401, {"error": "unauthorized"})
+                return
+            status, payload = connector_api.prepare_connector_write(
+                self.db,
+                org_id,
+                bot_id,
+                kind,
+                body,
+                str(claims["sub"]),
+                utc_now,
+                new_id,
+                approval_payload_hash,
+            )
+            self.send_json(status, payload)
+            return
+
+        connector_write_execute = re.fullmatch(
+            r"/org/v1/orgs/([^/]+)/bots/([^/]+)/connectors/writes/([^/]+)/execute",
+            path,
+        )
+        if connector_write_execute:
+            org_id, bot_id, draft_id = connector_write_execute.groups()
+            if not self.require_org_role(org_id, "member"):
+                return
+            claims = self.bearer_claims() or self.mcp_claims()
+            if not claims or not claims.get("sub"):
+                self.send_json(401, {"error": "unauthorized"})
+                return
+            if not kms_configured():
+                self.send_json(503, {"error": "KMS not configured (set LIBREBASE_KMS_URL)"})
+                return
+            status, payload = connector_api.execute_connector_write(
+                self.db,
+                org_id,
+                bot_id,
+                draft_id,
+                str(claims["sub"]),
+                utc_now,
+                new_id,
+                approval_payload_hash,
+                kms_unseal,
+            )
+            self.send_json(status, payload)
+            return
+
         mail_oauth_upsert = re.fullmatch(r"/org/v1/orgs/([^/]+)/mail/oauth-clients", path)
         if mail_oauth_upsert:
             org_id = mail_oauth_upsert.group(1)
@@ -3658,6 +3814,25 @@ class LiorgHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
+
+        connector_disconnect = re.fullmatch(
+            r"/org/v1/orgs/([^/]+)/connectors/([^/]+)", path
+        )
+        if connector_disconnect:
+            org_id, kind = connector_disconnect.groups()
+            if not self.require_org_role(org_id, "admin"):
+                return
+            claims = self.bearer_claims() or {}
+            status, payload = connector_api.disconnect_connector(
+                self.db,
+                org_id,
+                kind,
+                utc_now,
+                new_id,
+                str(claims.get("sub")) if claims.get("sub") else None,
+            )
+            self.send_json(status, payload)
+            return
 
         provider_del = re.fullmatch(
             r"/org/v1/orgs/([^/]+)/projects/([^/]+)/providers/([^/]+)", path

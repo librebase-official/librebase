@@ -33,6 +33,8 @@ KMS secrets (org-scoped key; values must not be echoed to the model):
 
 **Not implemented on hosted MCP today:** `migration_apply`, `sql_execute`, `table_list`, `migration_list` (these appeared in marketing/handoff copy but are not in `route.ts`).
 
+**OSS connectors (Batch 1+):** per-connector tools (`datev_read`, `m365_write_prepare`, …) are **not** in `hosted-mcp-tools.ts`. Hosted `tools/list` merges them from `hosted-mcp-connector-tools.ts` only when `GET /org/v1/mcp/connectors` reports an active org connection (requires Bearer on `tools/list` to include connector tools).
+
 ## Stdio bridges
 
 `packages/mcp` and `mcp/librebase_mcp` are thin proxies — no local tool catalog. Run them only from a Librebase repository checkout until LIB-150 publishes PyPI/npm packages. Auth: `LIBREBASE_MCP_TOKEN` (deprecated alias: `LIBREBASE_MCP_KEY`) or device flow (`auth_start` / `auth_poll`) via the hosted server.
