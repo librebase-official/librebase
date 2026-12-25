@@ -5,6 +5,10 @@
  * public; all resource and administration tools require an org-scoped MCP key.
  */
 import { NextResponse } from "next/server";
+import {
+  connectorMcpToolsForKinds,
+  parseConnectorToolName,
+} from "@/lib/hosted-mcp-connector-tools";
 import { HOSTED_MCP_TOOLS } from "@/lib/hosted-mcp-tools";
 import { adminApiEnabled, adminBaseUrl } from "@/lib/librebase-admin-client";
 
@@ -187,8 +191,57 @@ async function callTool(
       return adminFetch("PATCH", `/org/v1/keys/${String(args.keyId)}`, token, clean(args));
     case "key_delete":
       return adminFetch("DELETE", `/org/v1/keys/${String(args.keyId)}`, token);
-    default:
-      return { error: "not_found", message: `unknown tool ${name}` };
+    default: {
+      const parsed = parseConnectorToolName(name);
+      if (!parsed) {
+        return { error: "not_found", message: `unknown tool ${name}` };
+      }
+      const { kind, action } = parsed;
+      if (action === "read") {
+        const query =
+          args.query && typeof args.query === "object" && !Array.isArray(args.query)
+            ? (args.query as Record<string, unknown>)
+            : {};
+        return adminFetch("POST", `/org/v1/orgs/${orgId}/connectors/${kind}/read`, token, {
+          query,
+        });
+      }
+      if (action === "write_prepare") {
+        const botId = String(args.botId ?? "");
+        return adminFetch(
+          "POST",
+          `/org/v1/orgs/${orgId}/bots/${botId}/connectors/${kind}/writes/prepare`,
+          token,
+          {
+            operation: String(args.operation ?? ""),
+            payload: args.payload ?? {},
+          },
+        );
+      }
+      const botId = String(args.botId ?? "");
+      const draftId = String(args.draftId ?? "");
+      return adminFetch(
+        "POST",
+        `/org/v1/orgs/${orgId}/bots/${botId}/connectors/writes/${draftId}/execute`,
+        token,
+        {},
+      );
+    }
+  }
+}
+
+async function hostedMcpToolsForToken(token: string): Promise<typeof HOSTED_MCP_TOOLS> {
+  if (!token) {
+    return HOSTED_MCP_TOOLS;
+  }
+  try {
+    const res = await adminFetch("GET", "/org/v1/mcp/connectors", token);
+    const kinds = Array.isArray(res.activeConnectorKinds)
+      ? (res.activeConnectorKinds as string[])
+      : [];
+    return [...HOSTED_MCP_TOOLS, ...connectorMcpToolsForKinds(kinds)];
+  } catch {
+    return HOSTED_MCP_TOOLS;
   }
 }
 
@@ -260,7 +313,8 @@ async function handleJsonRpc(
   if (method === "notifications/initialized") return null;
 
   if (method === "tools/list") {
-    return jsonRpc(id, { tools: HOSTED_MCP_TOOLS });
+    const tools = await hostedMcpToolsForToken(token);
+    return jsonRpc(id, { tools });
   }
 
   if (method === "tools/call") {
